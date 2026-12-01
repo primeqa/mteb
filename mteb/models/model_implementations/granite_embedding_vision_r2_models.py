@@ -1,20 +1,22 @@
-"""mteb entries for ibm-granite/granite-embedding-748m-vision-r2.
+"""mteb entry for ibm-granite/granite-embedding-748m-vision-r2.
 
-The checkpoint is a sentence-transformers 6 ``MultiVectorEncoder`` with two heads:
-- multi-vector (128-d tokens, MaxSim): mteb's generic ``MultiVectorWrapper`` loads it unchanged.
-- single-vector (768-d CLS, cosine): ``SentenceTransformerEncoderWrapper`` cannot be used, because
-  ``SentenceTransformer`` silently converts a MultiVectorEncoder checkpoint and drops its heads.
-  ``GraniteNaflexSingleVectorWrapper`` loads it as a MultiVectorEncoder and returns
-  ``sentence_embedding`` instead.
+The checkpoint is a sentence-transformers 6 ``MultiVectorEncoder`` with two heads, registered as one
+model whose loader takes ``vector_type``:
+- ``"multi_vector"`` (default): 128-d token vectors scored with MaxSim, through mteb's
+  ``MultiVectorWrapper``. These are the leaderboard results.
+- ``"single_vector"``: the 768-d ``[CLS]`` vector scored with cosine similarity, through
+  ``GraniteEmbeddingVisionSingleVectorWrapper``. ``SentenceTransformerEncoderWrapper`` cannot be used,
+  because ``SentenceTransformer`` silently converts a MultiVectorEncoder checkpoint and drops its
+  heads. Run it with ``mteb.get_model(name, vector_type="single_vector")``;
+  its results are saved as an experiment of the same model.
 
 Pages reach the model as mteb's RGB PIL images and are passed through without another copy.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
-from mteb.models.model_implementations.colpali_models import COLPALI_TRAINING_DATA
 from mteb.models.model_implementations.ibm_granite_models import (
     GRANITE_R2_LANGUAGES,
     granite_multilingual_r2_training_data,
@@ -26,6 +28,7 @@ from mteb.models.sentence_transformer_wrapper import (
     SentenceTransformerEncoderWrapper,
     _resolve_model_prompts,
 )
+from mteb.types import OutputDType
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -34,7 +37,8 @@ if TYPE_CHECKING:
     from sentence_transformers import MultiVectorEncoder
 
 NAME = "ibm-granite/granite-embedding-748m-vision-r2"
-REVISION = "0000000000000000000000000000000000000000"  # TODO: Hub commit after the 2026-11-30 release
+_VECTOR_TYPES = ("multi_vector", "single_vector")
+REVISION = "0af1e79416089d81314aa00e608d38a9e1f77d01"
 
 GRANITE_VISION_R2_CITATION = """@misc{granite-embedding-748m-vision-r2,
       title={Granite Embedding Vision R2},
@@ -72,27 +76,32 @@ _VISUAL_LANGUAGES = [
 GRANITE_VISION_R2_LANGUAGES = sorted(set(GRANITE_R2_LANGUAGES) | set(_VISUAL_LANGUAGES))
 
 GRANITE_VISION_R2_TRAINING_DATA = (
+    # Public datasets used in distillation, plus the benchmarks built on the same sources.
     # Text retrieval data shared with granite-embedding-311m-multilingual-r2, which the text tower
     # is initialized from and merged back with.
     granite_multilingual_r2_training_data
-    # vidore/colpali_train_set (DocVQA, InfoVQA, TAT-DQA, arXivQA train splits).
-    | COLPALI_TRAINING_DATA
-    # VisRAG retrieval training data, plus ChartQA, InfographicsVQA, PlotQA and DocVQA train
-    # splits used for chart/table QA retrieval.
+    # openbmb/VisRAG-Ret-Train-In-domain-data.
     | VISRAG_RET_TRAINING_DATASETS
     | {
-        "JinaVDRChartQARetrieval",
-        "JinaVDRPlotQARetrieval",
-        "JinaVDRInfovqaRetrieval",
+        "nvidia/Nemotron-VLM-Dataset-v2",
+        "openbmb/VisRAG-Ret-Train-In-domain-data",
+        "ibm-granite/ChartNet",
+        "junyoung-00/ChartCap",
+        "ibm-research/REAL-MM-RAG_FinTabTrainSet",
+        # DocVQA, PlotQA, ChartQA and InfographicsVQA pages (DocVQA directly, the rest through
+        # Nemotron-VLM-Dataset-v2).
+        "VidoreDocVQARetrieval",
         "JinaVDRDocVQARetrieval",
+        "JinaVDRPlotQARetrieval",
+        "JinaVDRChartQARetrieval",
+        "JinaVDRInfovqaRetrieval",
         # JDocQA train split.
         "JinaVDRJDocQARetrieval",
-        # MIRACL train split, as text and as rendered passage images.
-        "MIRACLRetrievalHardNegatives.v2",
-        "MIRACLVisionRetrieval",
-        # T2Ranking (zh) and synthetic ArguAna queries in the text mix.
+        # REAL-MM-RAG FinTab train set.
+        "RealMMRAGFinReportRetrieval",
+        # T2Ranking (zh) and WikiSQL in the text mix.
         "T2Retrieval",
-        "ArguAna",
+        "WikiSQLRetrieval",
     }
 )
 
@@ -139,7 +148,7 @@ class _SentenceEmbeddingView:
         return a @ b.T
 
 
-class GraniteNaflexSingleVectorWrapper(SentenceTransformerEncoderWrapper):
+class GraniteEmbeddingVisionSingleVectorWrapper(SentenceTransformerEncoderWrapper):
     """Single-vector (CLS) head of a MultiVectorEncoder checkpoint."""
 
     def __init__(
@@ -168,6 +177,69 @@ class GraniteNaflexSingleVectorWrapper(SentenceTransformerEncoderWrapper):
             )
         )
 
+    @property
+    def mteb_model_meta(self) -> ModelMeta | None:
+        return self._mteb_model_meta
+
+    @mteb_model_meta.setter
+    def mteb_model_meta(self, meta: ModelMeta | None) -> None:
+        # The registered meta describes the multi-vector head; this head is a 768-d cosine vector.
+        self._mteb_model_meta = (
+            None
+            if meta is None
+            else meta.model_copy(
+                update={
+                    "embed_dim": 768,
+                    "model_type": ["dense"],
+                    "similarity_fn_name": ScoringFunction.COSINE,
+                },
+                deep=True,
+            )
+        )
+
+
+class GraniteEmbeddingVisionMultiVectorWrapper(MultiVectorWrapper):
+    """Multi-vector (MaxSim) head; the default, so its results stay in the plain revision folder."""
+
+    @property
+    def mteb_model_meta(self) -> ModelMeta | None:
+        return self._mteb_model_meta
+
+    @mteb_model_meta.setter
+    def mteb_model_meta(self, meta: ModelMeta | None) -> None:
+        if meta is None:
+            self._mteb_model_meta = None
+            return
+        # mteb saves results under experiments/ when experiment_kwargs is set; dropping the default
+        # vector_type keeps multi-vector results where the leaderboard reads them.
+        experiment_kwargs = dict(meta.experiment_kwargs or {})
+        experiment_kwargs.pop("vector_type", None)
+        self._mteb_model_meta = meta.model_copy(
+            update={"experiment_kwargs": experiment_kwargs or None}, deep=True
+        )
+
+
+def granite_embedding_vision_loader(
+    model_name: str,
+    revision: str | None = None,
+    vector_type: Literal["multi_vector", "single_vector"] = "multi_vector",
+    **kwargs: Any,
+) -> (
+    GraniteEmbeddingVisionMultiVectorWrapper | GraniteEmbeddingVisionSingleVectorWrapper
+):
+    """Load one head of the checkpoint: ``"multi_vector"`` (MaxSim) or ``"single_vector"`` (cosine)."""
+    if vector_type == "multi_vector":
+        return GraniteEmbeddingVisionMultiVectorWrapper(
+            model_name, revision=revision, **kwargs
+        )
+    if vector_type == "single_vector":
+        return GraniteEmbeddingVisionSingleVectorWrapper(
+            model_name, revision=revision, **kwargs
+        )
+    raise ValueError(
+        f"vector_type must be one of {list(_VECTOR_TYPES)}, got {vector_type!r}"
+    )
+
 
 _COMMON = dict(
     loader_kwargs=dict(trust_remote_code=True, model_kwargs={"dtype": "bfloat16"}),
@@ -190,23 +262,15 @@ _COMMON = dict(
     adapted_from="ibm-granite/granite-embedding-311m-multilingual-r2",
     citation=GRANITE_VISION_R2_CITATION,
     contacts=["aashka-trivedi", "pawasthy", "hansolosan"],
+    output_dtypes=OutputDType.BF16,
+    extra_requirements_groups=["image"],
 )
 
-granite_naflex_mv = ModelMeta(
-    loader=MultiVectorWrapper,
+granite_embedding_vision_r2 = ModelMeta(
+    loader=granite_embedding_vision_loader,
     name=NAME,
     model_type=["late-interaction"],
     embed_dim=128,
     similarity_fn_name=ScoringFunction.MAX_SIM,
-    **_COMMON,
-)
-
-granite_naflex_sv = ModelMeta(
-    loader=GraniteNaflexSingleVectorWrapper,
-    name=NAME
-    + "-cls",  # TODO: how upstream wants a second head of one checkpoint named
-    model_type=["dense"],
-    embed_dim=768,
-    similarity_fn_name=ScoringFunction.COSINE,
     **_COMMON,
 )
