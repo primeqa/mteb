@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 
 NAME = "ibm-granite/granite-embedding-748m-vision-r2"
 _VECTOR_TYPES = ("multi_vector", "single_vector")
-REVISION = "0af1e79416089d81314aa00e608d38a9e1f77d01"
+REVISION = "7998c8b63ecc66aa266005eff1bba8b920c1b2d5"
 
 GRANITE_VISION_R2_CITATION = """@misc{granite-embedding-748m-vision-r2,
       title={Granite Embedding Vision R2},
