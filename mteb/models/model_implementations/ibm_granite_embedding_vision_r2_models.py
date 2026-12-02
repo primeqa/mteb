@@ -11,6 +11,17 @@ model whose loader takes ``vector_type``:
   its results are saved as an experiment of the same model.
 
 Pages reach the model as mteb's RGB PIL images and are passed through without another copy.
+
+Example::
+
+    import mteb
+
+    model = mteb.get_model("ibm-granite/granite-embedding-748m-vision-r2", vector_type="multi_vector")  # or "single_vector"
+    results = mteb.evaluate(
+        model,
+        tasks,
+        encode_kwargs={"batch_size": 32},
+    )
 """
 
 from __future__ import annotations
@@ -21,7 +32,6 @@ from mteb.models.model_implementations.ibm_granite_models import (
     GRANITE_R2_LANGUAGES,
     granite_multilingual_r2_training_data,
 )
-from mteb.models.model_implementations.visrag_models import VISRAG_RET_TRAINING_DATASETS
 from mteb.models.model_meta import ModelMeta, ScoringFunction
 from mteb.models.sentence_transformer_wrapper import (
     MultiVectorWrapper,
@@ -80,16 +90,10 @@ GRANITE_VISION_R2_TRAINING_DATA = (
     # Text retrieval data shared with granite-embedding-311m-multilingual-r2, which the text tower
     # is initialized from and merged back with.
     granite_multilingual_r2_training_data
-    # openbmb/VisRAG-Ret-Train-In-domain-data.
-    | VISRAG_RET_TRAINING_DATASETS
     | {
-        "nvidia/Nemotron-VLM-Dataset-v2",
-        "openbmb/VisRAG-Ret-Train-In-domain-data",
         "ibm-granite/ChartNet",
         "junyoung-00/ChartCap",
         "ibm-research/REAL-MM-RAG_FinTabTrainSet",
-        # DocVQA, PlotQA, ChartQA and InfographicsVQA pages (DocVQA directly, the rest through
-        # Nemotron-VLM-Dataset-v2).
         "VidoreDocVQARetrieval",
         "JinaVDRDocVQARetrieval",
         "JinaVDRPlotQARetrieval",
