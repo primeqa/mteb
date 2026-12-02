@@ -17,6 +17,7 @@ Example::
     import mteb
 
     model = mteb.get_model("ibm-granite/granite-embedding-748m-vision-r2", vector_type="multi_vector")  # or "single_vector"
+    tasks = mteb.get_tasks(tasks=["VidoreDocVQARetrieval"])
     results = mteb.evaluate(
         model,
         tasks,
@@ -94,11 +95,11 @@ GRANITE_VISION_R2_TRAINING_DATA = (
         "ibm-granite/ChartNet",
         "junyoung-00/ChartCap",
         "ibm-research/REAL-MM-RAG_FinTabTrainSet",
+        # VisRAG-Ret-Train-In-domain-data, keeping only its MP-DocVQA, PlotQA and SlideVQA parts.
+        "VisRAGRetMPDocVQA",
+        "VisRAGRetPlotQA",
+        "VisRAGRetSlideVQA",
         "VidoreDocVQARetrieval",
-        "JinaVDRDocVQARetrieval",
-        "JinaVDRPlotQARetrieval",
-        "JinaVDRChartQARetrieval",
-        "JinaVDRInfovqaRetrieval",
         # JDocQA train split.
         "JinaVDRJDocQARetrieval",
         # REAL-MM-RAG FinTab train set.
